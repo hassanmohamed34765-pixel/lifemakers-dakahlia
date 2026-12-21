@@ -1,101 +1,123 @@
--- Life Makers Dakahlia — Microsoft SQL Server 2017+
-SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON;
-GO
-IF DB_ID('LifeMakersDakahlia') IS NULL CREATE DATABASE LifeMakersDakahlia;
-GO
-USE LifeMakersDakahlia;
-GO
-CREATE TABLE Users(
- Id INT IDENTITY PRIMARY KEY,
- FullName NVARCHAR(150) NOT NULL,
- Phone VARCHAR(20) NOT NULL UNIQUE,
- Email NVARCHAR(254) NOT NULL UNIQUE,
- PasswordHash VARCHAR(100) NOT NULL,
- PhotoPath NVARCHAR(400) NULL,
- IsActive BIT NOT NULL DEFAULT 1,
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
+-- Life Makers Dakahlia — PostgreSQL schema
 
-CREATE TABLE Admins(
- Id INT IDENTITY PRIMARY KEY,
- FullName NVARCHAR(150) NOT NULL,
- Email NVARCHAR(254) NOT NULL UNIQUE,
- PasswordHash VARCHAR(100) NOT NULL,
- IsActive BIT NOT NULL DEFAULT 1,
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  full_name VARCHAR(150) NOT NULL,
+  phone VARCHAR(20) NOT NULL UNIQUE,
+  email VARCHAR(254) NOT NULL UNIQUE,
+  password_hash VARCHAR(100) NOT NULL,
+  photo_path VARCHAR(400) NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
-CREATE TABLE MainFiles(
- Id INT IDENTITY PRIMARY KEY,
- Name NVARCHAR(120) NOT NULL UNIQUE,
- IsActive BIT NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS admins (
+  id SERIAL PRIMARY KEY,
+  full_name VARCHAR(150) NOT NULL,
+  email VARCHAR(254) NOT NULL UNIQUE,
+  password_hash VARCHAR(100) NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
-CREATE TABLE Campaigns(
- Id INT IDENTITY PRIMARY KEY,
- Name NVARCHAR(120) NOT NULL UNIQUE,
- IsActive BIT NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS main_files (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(120) NOT NULL UNIQUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(120) NOT NULL UNIQUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
 
 -- current choice + change requests
-CREATE TABLE VolunteerRegistrations(
- Id INT IDENTITY PRIMARY KEY,
- UserId INT NOT NULL REFERENCES Users(Id),
- MainFileId INT NOT NULL REFERENCES MainFiles(Id),
- CampaignId INT NOT NULL REFERENCES Campaigns(Id),
- Status VARCHAR(10) NOT NULL CHECK(Status IN('current','pending','rejected','replaced')),
- ReviewedBy INT NULL REFERENCES Admins(Id),
- ReviewedAt DATETIME2 NULL,
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
-CREATE UNIQUE INDEX UX_Reg_Current ON VolunteerRegistrations(UserId) WHERE Status='current';
-CREATE UNIQUE INDEX UX_Reg_Pending ON VolunteerRegistrations(UserId) WHERE Status='pending';
+CREATE TABLE IF NOT EXISTS volunteer_registrations (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id),
+  main_file_id INT NOT NULL REFERENCES main_files(id),
+  campaign_id INT NOT NULL REFERENCES campaigns(id),
+  status VARCHAR(10) NOT NULL CHECK (status IN ('current', 'pending', 'rejected', 'replaced')),
+  reviewed_by INT NULL REFERENCES admins(id),
+  reviewed_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
-CREATE TABLE VolunteerActivities(
- Id INT IDENTITY PRIMARY KEY,
- UserId INT NOT NULL REFERENCES Users(Id),
- MainFileId INT NOT NULL REFERENCES MainFiles(Id),
- CampaignId INT NOT NULL REFERENCES Campaigns(Id),
- ActivityDate DATE NOT NULL,
- StartTime TIME(0) NOT NULL,
- EndTime TIME(0) NOT NULL,
- -- end before start means the outing passed midnight
- Hours AS CAST((DATEDIFF(MINUTE,StartTime,EndTime)
-   + CASE WHEN EndTime<StartTime THEN 1440 ELSE 0 END)/60.0 AS DECIMAL(5,2)) PERSISTED,
- ActivityType NVARCHAR(100) NOT NULL,
- Description NVARCHAR(2000) NOT NULL,
- Location NVARCHAR(250) NOT NULL,
- Notes NVARCHAR(1000) NULL,
- Status VARCHAR(10) NOT NULL DEFAULT 'pending' CHECK(Status IN('pending','approved','rejected')),
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
- CHECK(StartTime<>EndTime));
-CREATE INDEX IX_Act_User ON VolunteerActivities(UserId,ActivityDate DESC);
-CREATE INDEX IX_Act_Status ON VolunteerActivities(Status,ActivityDate);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_reg_current
+  ON volunteer_registrations (user_id)
+  WHERE status = 'current';
 
-CREATE TABLE ActivityImages(
- Id INT IDENTITY PRIMARY KEY,
- ActivityId INT NOT NULL REFERENCES VolunteerActivities(Id) ON DELETE CASCADE,
- FilePath NVARCHAR(400) NOT NULL,
- UploadedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
+CREATE UNIQUE INDEX IF NOT EXISTS ux_reg_pending
+  ON volunteer_registrations (user_id)
+  WHERE status = 'pending';
 
-CREATE TABLE ActivityApprovals(
- Id INT IDENTITY PRIMARY KEY,
- ActivityId INT NOT NULL REFERENCES VolunteerActivities(Id),
- AdminId INT NOT NULL REFERENCES Admins(Id),
- Decision VARCHAR(10) NOT NULL CHECK(Decision IN('approved','rejected')),
- Reason NVARCHAR(500) NULL,
- DecidedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
- CHECK(Decision='approved' OR Reason IS NOT NULL));
+CREATE TABLE IF NOT EXISTS volunteer_activities (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id),
+  main_file_id INT NOT NULL REFERENCES main_files(id),
+  campaign_id INT NOT NULL REFERENCES campaigns(id),
+  activity_date DATE NOT NULL,
+  start_time TIME(0) NOT NULL,
+  end_time TIME(0) NOT NULL,
+  hours NUMERIC(5, 2) GENERATED ALWAYS AS (
+    ROUND(
+      (
+        (
+          EXTRACT(EPOCH FROM (end_time - start_time)) / 60.0
+          + CASE WHEN end_time < start_time THEN 1440.0 ELSE 0.0 END
+        ) / 60.0
+      )::NUMERIC,
+      2
+    )
+  ) STORED,
+  activity_type VARCHAR(100) NOT NULL,
+  description VARCHAR(2000) NOT NULL,
+  location VARCHAR(250) NOT NULL,
+  notes VARCHAR(1000) NULL,
+  status VARCHAR(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (start_time <> end_time)
+);
 
-CREATE TABLE PasswordResetOTPs(
- Id INT IDENTITY PRIMARY KEY,
- UserId INT NOT NULL REFERENCES Users(Id),
- CodeHash VARCHAR(100) NOT NULL,
- ExpiresAt DATETIME2 NOT NULL,
- Attempts TINYINT NOT NULL DEFAULT 0,
- UsedAt DATETIME2 NULL,
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
+CREATE INDEX IF NOT EXISTS ix_act_user
+  ON volunteer_activities (user_id, activity_date DESC);
 
-CREATE TABLE Notifications(
- Id INT IDENTITY PRIMARY KEY,
- UserId INT NOT NULL REFERENCES Users(Id),
- Title NVARCHAR(150) NOT NULL,
- Body NVARCHAR(600) NOT NULL,
- IsRead BIT NOT NULL DEFAULT 0,
- CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());
-GO
+CREATE INDEX IF NOT EXISTS ix_act_status
+  ON volunteer_activities (status, activity_date);
+
+CREATE TABLE IF NOT EXISTS activity_images (
+  id SERIAL PRIMARY KEY,
+  activity_id INT NOT NULL REFERENCES volunteer_activities(id) ON DELETE CASCADE,
+  file_path VARCHAR(400) NOT NULL,
+  uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS activity_approvals (
+  id SERIAL PRIMARY KEY,
+  activity_id INT NOT NULL REFERENCES volunteer_activities(id),
+  admin_id INT NOT NULL REFERENCES admins(id),
+  decision VARCHAR(10) NOT NULL CHECK (decision IN ('approved', 'rejected')),
+  reason VARCHAR(500) NULL,
+  decided_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (decision = 'approved' OR reason IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id),
+  code_hash VARCHAR(100) NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts SMALLINT NOT NULL DEFAULT 0,
+  used_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id),
+  title VARCHAR(150) NOT NULL,
+  body VARCHAR(600) NOT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
